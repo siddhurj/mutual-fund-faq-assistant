@@ -1,0 +1,1 @@
+Upload current official SBI Mutual Fund SID/KIM/factsheet PDFs here for local use. The Streamlit app also supports PDF uploads through its sidebar.

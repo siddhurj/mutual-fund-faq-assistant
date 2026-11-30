@@ -1,0 +1,17 @@
+source_id,source_name,publisher,source_type,scheme_scope,url,document_date_or_note
+S01,SBI Offer Document / SID / KIM repository,SBI Mutual Fund,Scheme document repository,All four schemes,https://www.sbimf.com/offer-document-sid-kim,Check current listing at retrieval time
+S02,SBI Factsheets repository,SBI Mutual Fund,Factsheet repository,All four schemes,https://www.sbimf.com/factsheets,Check latest available month
+S03,SBI all-schemes factsheet June 2026,SBI Mutual Fund,Factsheet PDF,"Large Cap, Flexicap, ELSS, Small Cap",https://www.sbimf.com/docs/default-source/scheme-factsheets/all-sbimf-schemes-factsheet-june-2026.pdf,2026-06
+S04,SBI Flexicap Fund SID,SBI Mutual Fund,SID PDF,SBI Flexicap Fund,https://www.sbimf.com/docs/default-source/lists/sid---sbi-flexicap-fundda53b6c55e204cec8c3bda080ad1de3b.pdf,Verify latest version before use
+S05,SBI Flexicap Fund KIM,SBI Mutual Fund,KIM PDF,SBI Flexicap Fund,https://www.sbimf.com/docs/default-source/scheme-portfolios/default-library/kim---sbi-flexicap-fund0bc48eb83bf949309a7d16b37b3031b0.pdf,Verify latest version before use
+S06,SBI Small Cap Fund KIM,SBI Mutual Fund,KIM PDF,SBI Small Cap Fund,https://www.sbimf.com/docs/default-source/scheme-portfolios/default-library/kim---sbi-small-cap-fund6230f525a1c946dd8e4cfc2daca5b886.pdf,Verify latest version before use
+S07,SBI ELSS Tax Saver Fund SID,SBI Mutual Fund,SID PDF,SBI ELSS Tax Saver Fund,https://www.sbimf.com/docs/default-source/sif-forms/sid---sbi-elss-tax-saver-fund.pdf,Verify latest version before use
+S08,SBI ELSS Tax Saver Fund factsheet February 2026,SBI Mutual Fund,Factsheet PDF,SBI ELSS Tax Saver Fund,https://www.sbimf.com/docs/default-source/scheme-factsheets/sbi-elss-tax-saver-fund-factsheet-february-2026.pdf,2026-02
+S09,SEBI Understanding the Riskometer,SEBI Investor,Educational page,General,https://investor.sebi.gov.in/riskometer.html,Check page for latest update
+S10,SEBI Exit Load,SEBI Investor,Educational page,General,https://investor.sebi.gov.in/exit_load.html,Check page for latest update
+S11,SEBI Financial Education Booklet,SEBI Investor,Educational PDF,General,https://investor.sebi.gov.in/pdf/downloadable-documents/Financial%20Education%20Booklet%20-%20English.pdf,Check page for latest update
+S12,AMFI Download CAS,AMFI,Investor service page,Statements,https://www.amfiindia.com/online-center/download-cas,Check page for latest update
+S13,AMFI Expense Ratio,AMFI,Investor education page,General,https://www.amfiindia.com/investor/knowledge-center-info?zoneName=expenseRatio,Check page for latest update
+S14,AMFI TER of Mutual Fund Schemes,AMFI,TER disclosure page,Scheme expense ratio,https://www.amfiindia.com/ter-of-mf-schemes,Check selected month and scheme
+S15,SEBI Investor Education,SEBI Investor,Educational portal,General,https://investor.sebi.gov.in/,Check page for latest update
+S16,SBI Mutual Fund homepage,SBI Mutual Fund,Official AMC website,General and investor services,https://www.sbimf.com/,Check page for latest update
