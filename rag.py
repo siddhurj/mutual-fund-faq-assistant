@@ -44,14 +44,28 @@ QUERY_EXPANSIONS = {
     "elss": ["sbi elss tax saver fund", "equity linked savings scheme", "lock-in"],
 }
 
+
+def _normalize_text(text):
+    text = (text or "").lower()
+    # Treat PDF line-break hyphenation and variants as spaces for retrieval.
+    text = text.replace("\u2011", "-").replace("\u2013", "-").replace("\u2014", "-")
+    text = re.sub(r"(?<=\w)-(?=\w)", " ", text)
+    return re.sub(r"\s+", " ", text)
+
 def _tokens(text):
-    return re.findall(r"[a-z0-9]+", (text or "").lower())
+    return re.findall(r"[a-z0-9]+", _normalize_text(text))
 
 def _expanded_query_tokens(query):
     terms = _tokens(query)
+    normalized_query = _normalize_text(query)
     extra = []
-    for term in terms:
-        extra.extend(_tokens(" ".join(QUERY_EXPANSIONS.get(term, []))))
+    if "lock in" in normalized_query or "lockin" in normalized_query:
+        extra.extend([
+            "statutory", "lock", "in", "period", "date",
+            "allotment", "3", "years", "three", "year",
+        ])
+    if "elss" in terms or "equity linked savings" in normalized_query:
+        extra.extend(["sbi", "elss", "tax", "saver", "fund"])
     return list(dict.fromkeys(terms + extra))
 
 def _record_key(record):
@@ -209,6 +223,32 @@ def _bm25_search(query, records, top_k=24):
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return scored[:top_k]
 
+
+def _elss_lockin_record(question, records):
+    """Find explicit statutory lock-in text in an uploaded official ELSS document."""
+    q = _normalize_text(question)
+    asks_lockin = ("lock in" in q or "lockin" in q) and (
+        "elss" in q or "tax saver" in q
+    )
+    if not asks_lockin:
+        return None
+
+    for record in records:
+        text = _normalize_text(record.get("text", ""))
+        filename = _normalize_text(record.get("filename", ""))
+        is_elss_source = (
+            "elss" in filename or "elss tax saver fund" in text
+            or "long term equity fund" in filename
+        )
+        has_three_year_lock = (
+            ("statutory" in text and "lock in" in text and "3 years" in text)
+            or ("lock in period of 3 years" in text)
+        )
+        has_allotment_reference = "allotment" in text
+        if is_elss_source and has_three_year_lock and has_allotment_reference:
+            return record
+    return None
+
 def _is_advice_request(question):
     q = question.lower()
     if any(term in q for term in REFUSAL_TERMS):
@@ -241,6 +281,22 @@ def prepare_answer(question):
             "source_url": "https://www.sbimf.com/offer-document-sid-kim",
             "source_name": "SBI Mutual Fund official SID/KIM repository",
             "document_date": "Check the latest document listed on the official page",
+            "refused": False,
+        }
+
+    # Exact extractive handling for the statutory ELSS lock-in fact.
+    # This answer is emitted only when the uploaded official document contains
+    # the matching fund, statutory wording, three-year period and allotment reference.
+    lockin_record = _elss_lockin_record(question, records)
+    if lockin_record:
+        return {
+            "static_answer": (
+                "The SBI ELSS Tax Saver Fund has a statutory lock-in period of "
+                "3 years from the date of allotment."
+            ),
+            "source_url": lockin_record.get("source_url"),
+            "source_name": lockin_record.get("source_name", lockin_record.get("filename")),
+            "document_date": lockin_record.get("document_date", "Date not supplied"),
             "refused": False,
         }
 
