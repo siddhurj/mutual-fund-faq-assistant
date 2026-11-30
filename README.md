@@ -2,37 +2,40 @@
 
 **Product context:** Groww  
 **AMC corpus:** SBI Mutual Fund  
-**Purpose:** Facts-only FAQ prototype using retrieval-augmented generation (RAG).
+**Purpose:** Facts-only mutual fund FAQ prototype using retrieval-augmented generation (RAG).
 
 ## What it does
 
-- Answers factual questions from official SBI Mutual Fund PDFs uploaded by the operator.
-- Retrieves relevant text chunks using ChromaDB.
-- Uses the Gemini API to write a concise answer grounded in retrieved excerpts.
-- Displays one source link and the document date for each grounded answer.
+- Accepts official SBI Mutual Fund PDFs (factsheets, SID and KIM).
+- Extracts selectable PDF text with `pypdf`.
+- Splits the text into overlapping chunks.
+- Uses BM25 lexical retrieval to find relevant document passages. This avoids downloading a separate embedding model and is suitable for a small, controlled FAQ corpus.
+- Uses Gemini to generate answers grounded in retrieved passages.
+- Displays one source URL and the document date with each answer.
 - Refuses investment recommendation questions.
 - Warns users not to submit personal information.
 
 ## Scope
 
 Initial scheme scope:
-1. SBI Large Cap Fund (previously SBI BlueChip Fund)
+1. SBI Large Cap Fund (formerly SBI BlueChip Fund)
 2. SBI Flexicap Fund
-3. SBI ELSS Tax Saver Fund (previously SBI Long Term Equity Fund)
+3. SBI ELSS Tax Saver Fund (formerly SBI Long Term Equity Fund)
 4. SBI Small Cap Fund
 
-**Important:** The repository contains a starter official source list, not a claim that every scheme's latest SID/KIM has already been ingested. Upload current scheme documents and verify each document's effective date before using the chatbot for a demo. The app does not treat a general educational page as proof of a scheme-specific value.
+Verify the current official scheme names and document versions before relying on scheme-specific facts.
 
-## Architecture
+## RAG architecture
 
 1. Operator uploads an official PDF and supplies its exact public URL and document date.
-2. `pypdf` extracts text from the PDF.
+2. `pypdf` extracts selectable text.
 3. Text is split into overlapping chunks.
-4. ChromaDB stores the chunks and metadata.
-5. A user asks a question.
-6. ChromaDB retrieves the most relevant chunks.
-7. Gemini generates a maximum-three-sentence answer from those chunks.
-8. The app displays one source URL and the uploaded document date.
+4. BM25 ranks chunks by lexical relevance to the question.
+5. The app selects passages from the highest-ranked source document.
+6. Gemini generates an answer using only those passages.
+7. The app displays one source URL and the document date.
+
+BM25 is a sparse lexical retrieval method, not a neural embedding model. It can miss paraphrases or terminology that does not overlap with the source text. For the milestone's small 15–25-page corpus, it provides a lightweight transparent RAG baseline.
 
 ## Run locally
 
@@ -52,7 +55,7 @@ macOS/Linux:
 source .venv/bin/activate
 ```
 
-Install packages:
+Install:
 ```bash
 pip install -r requirements.txt
 ```
@@ -62,13 +65,11 @@ Run:
 streamlit run app.py
 ```
 
-Open the local URL shown in the terminal, usually `http://localhost:8501`.
-
 ## Gemini API key
 
-Create a Gemini API key in Google AI Studio: https://aistudio.google.com/apikey
+Create a key in Google AI Studio: https://aistudio.google.com/apikey
 
-For this beginner prototype, paste the key into the password field in the app sidebar for the current session. Do not commit API keys to GitHub. For deployment, use Streamlit Community Cloud Secrets if you later adapt the app to read a stored secret.
+Paste the key into the password field in the app sidebar. Do not commit API keys to GitHub or share them in screenshots/messages.
 
 ## Deploy on Streamlit Community Cloud
 
@@ -77,31 +78,32 @@ For this beginner prototype, paste the key into the password field in the app si
 3. Choose **Create app** and select this repository.
 4. Set the main file path to `app.py`.
 5. Deploy.
-6. Add a Gemini API key in the app sidebar.
+6. Enter your Gemini API key in the app sidebar.
+7. Upload the latest official PDFs with the exact matching PDF URL and document date.
 
 ## Official source list
 
-See `data/sources.csv`. Sources are official SBI Mutual Fund, SEBI or AMFI pages/documents. Always confirm the latest version before relying on time-sensitive scheme facts such as TER, exit load, minimum SIP and riskometer.
+See `data/sources.csv`. Use only official SBI Mutual Fund, SEBI and AMFI sources. Verify each URL and document date before adding it to the production knowledge base. Scheme-specific TER, exit load, minimum SIP, riskometer and benchmark values must come from current scheme-specific official documents.
 
 ## Sample Q&A test plan
 
-See `sample_qa.md`. Do not treat the sample questions as verified answers. Expected answers must be generated after uploading the relevant current official document and checking its cited source.
+See `sample_qa.md`. The file contains test questions and expected behaviour, not pre-verified scheme figures. Run tests after uploading current official documents and verify every response against its displayed source.
 
 ## Disclaimer
 
-> Facts-only. No investment advice. This assistant provides general factual information from the official public documents uploaded to its knowledge base. It does not recommend buying, selling, holding or switching any mutual fund. Mutual fund investments are subject to market risks. Read all scheme-related documents carefully.
+> Facts-only. No investment advice. This assistant provides factual information from official public documents uploaded to its knowledge base. It does not recommend buying, selling, holding or switching any mutual fund. Mutual fund investments are subject to market risks. Read all scheme-related documents carefully.
 
 ## Known limitations
 
-- This is an educational prototype, not a production financial service.
-- Answer quality depends on the documents uploaded by the operator and their freshness.
-- Scanned/image-only PDFs may not yield extractable text; OCR is not included.
-- The app currently selects one top-ranked retrieved chunk's source URL for citation. Review multi-source questions carefully.
-- The local ChromaDB directory is ephemeral on many hosted deployments. Re-upload documents after a restart unless persistent storage is configured.
-- The app does not access Groww accounts or SBI investor accounts.
-- The app does not calculate returns or provide investment recommendations.
-- The app does not collect PAN, Aadhaar, OTPs, account numbers, email addresses or phone numbers.
-- This starter project should be tested before submission; it is not a guarantee of correctness.
+- Educational prototype, not a production financial service.
+- BM25 is lexical retrieval; it may miss semantically related questions with little word overlap.
+- Only uploaded and successfully extracted documents can support scheme-specific answers.
+- Scanned/image-only PDFs are not supported because OCR is not included.
+- The app currently cites one top-ranked source document for each generated answer.
+- Streamlit Community Cloud local storage may reset; re-upload documents after a reset.
+- The app does not access Groww or SBI investor accounts.
+- It does not calculate or compare returns.
+- It does not collect PAN, Aadhaar, OTPs, account numbers, emails or phone numbers.
 
 ## Project structure
 

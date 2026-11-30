@@ -2,7 +2,8 @@
 .streamlit/secrets.toml
 __pycache__/
 *.pyc
-chroma_db/
 .venv/
 venv/
 .DS_Store
+data/knowledge_base.json
+data/knowledge_base.tmp
