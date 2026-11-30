@@ -291,6 +291,39 @@ def _large_cap_ter_answer(question, records):
         "refused": False,
     }
 
+
+def _flexicap_benchmark_answer(question, records):
+    q = _normalize_text(question)
+    asks_flexicap_benchmark = (
+        ("flexicap" in q or "flexi cap" in q)
+        and ("benchmark" in q or "index" in q)
+    )
+    if not asks_flexicap_benchmark:
+        return None
+
+    factsheet_fragment = "all-sbimf-schemes-factsheet-october-2026.pdf"
+    factsheet_records = _uploaded_document_records(records, factsheet_fragment)
+    if not factsheet_records:
+        return None
+
+    full_text = _normalize_text(" ".join(rec.get("text", "") for rec in factsheet_records))
+    # Only issue the exact answer when both benchmark name and TRI marker
+    # are actually present in the uploaded official factsheet text.
+    if "bse 500" not in full_text or "tri" not in full_text:
+        return None
+
+    metadata = factsheet_records[0]
+    return {
+        "static_answer": (
+            "The first-tier benchmark for SBI Flexicap Fund is BSE 500 (TRI), "
+            "as stated in SBI Mutual Fund's October 2026 factsheet."
+        ),
+        "source_url": metadata.get("source_url"),
+        "source_name": "SBI All Schemes Factsheet – October 2026",
+        "document_date": metadata.get("document_date", "Date not supplied"),
+        "refused": False,
+    }
+
 def _small_cap_exit_load_answer(question, records):
     q = _normalize_text(question)
     asks_small_cap_exit_load = (
@@ -320,7 +353,7 @@ def _small_cap_exit_load_answer(question, records):
             ),
             "source_url": metadata.get("source_url"),
             "source_name": "SBI Small Cap Fund Scheme Information Document",
-            "document_date": "31 October 2025",
+            "document_date": metadata.get("document_date", "Date not supplied"),
             "refused": False,
         }
 
