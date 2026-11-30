@@ -9,7 +9,8 @@
 - Accepts official SBI Mutual Fund PDFs (factsheets, SID and KIM).
 - Extracts selectable PDF text with `pypdf`.
 - Splits the text into overlapping chunks.
-- Uses BM25 lexical retrieval to find relevant document passages. This avoids downloading a separate embedding model and is suitable for a small, controlled FAQ corpus.
+- Uses BM25 lexical retrieval to find relevant document passages.
+- Streams Gemini's answer as it is generated and sets Gemini thinking level to LOW to reduce latency. This avoids downloading a separate embedding model and is suitable for a small, controlled FAQ corpus.
 - Uses Gemini to generate answers grounded in retrieved passages.
 - Displays one source URL and the document date with each answer.
 - Refuses investment recommendation questions.
@@ -32,7 +33,7 @@ Verify the current official scheme names and document versions before relying on
 3. Text is split into overlapping chunks.
 4. BM25 ranks chunks by lexical relevance to the question.
 5. The app selects passages from the highest-ranked source document.
-6. Gemini generates an answer using only those passages.
+6. Gemini 3.8 Flash generates a streamed answer using LOW thinking effort for faster response.
 7. The app displays one source URL and the document date.
 
 BM25 is a sparse lexical retrieval method, not a neural embedding model. It can miss paraphrases or terminology that does not overlap with the source text. For the milestone's small 15–25-page corpus, it provides a lightweight transparent RAG baseline.

@@ -5,10 +5,13 @@ from collections import Counter
 from pathlib import Path
 
 from google import genai
+from google.genai import types
 from pypdf import PdfReader
+import io
 
 DATA_DIR = Path("data")
 STORE_PATH = DATA_DIR / "knowledge_base.json"
+MODEL_NAME = "gemini-3.8-flash"
 
 REFUSAL_TERMS = [
     "should i invest", "should i buy", "should i sell", "should i switch",
@@ -38,7 +41,6 @@ def _expanded_query_tokens(query):
     extra = []
     for term in terms:
         extra.extend(_tokens(" ".join(QUERY_EXPANSIONS.get(term, []))))
-    # Preserve original terms and remove repeated terms.
     return list(dict.fromkeys(terms + extra))
 
 def _read_store():
@@ -89,7 +91,7 @@ def ingest_pdf(pdf_bytes, filename, source_url, document_date):
 
     if not extracted_pages:
         raise ValueError(
-            "No selectable text was found in this PDF. It may be scanned or image-only. "
+            "No selectable text was found in this PDF. It may be scanned/image-only. "
             "Please use a text-searchable official SBI factsheet, SID or KIM PDF."
         )
 
@@ -107,7 +109,6 @@ def ingest_pdf(pdf_bytes, filename, source_url, document_date):
             })
 
     existing = _read_store()
-    # Replace earlier indexed content with the same filename and URL.
     existing = [
         item for item in existing
         if not (
@@ -120,10 +121,8 @@ def ingest_pdf(pdf_bytes, filename, source_url, document_date):
     return len(new_records)
 
 def _bm25_search(query, records, top_k=6):
-    """Small-corpus BM25 retrieval, implemented locally with Python only."""
     if not records:
         return []
-
     query_terms = _expanded_query_tokens(query)
     tokenized_docs = [_tokens(item.get("text", "")) for item in records]
     doc_lengths = [len(doc) for doc in tokenized_docs]
@@ -154,7 +153,6 @@ def _bm25_search(query, records, top_k=6):
             score += idf * (tf * (k1 + 1)) / denom
         if score > 0:
             scored.append((score, records[idx]))
-
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return scored[:top_k]
 
@@ -166,10 +164,11 @@ def _is_advice_request(question):
     finance_words = ["fund", "scheme", "invest", "portfolio", "mutual fund"]
     return any(word in q for word in advice_words) and any(word in q for word in finance_words)
 
-def answer_question(question, api_key):
+def prepare_answer(question):
+    """Fast local preparation: refusal, BM25 retrieval, prompt and citation metadata."""
     if _is_advice_request(question):
         return {
-            "answer": (
+            "static_answer": (
                 "I can provide factual information about mutual fund schemes, but I can't "
                 "recommend whether you should buy, sell, hold or switch an investment. "
                 "For general investor education, see SEBI's official investor education resources."
@@ -183,7 +182,7 @@ def answer_question(question, api_key):
     records = _read_store()
     if not records:
         return {
-            "answer": (
+            "static_answer": (
                 "The official scheme documents have not yet been added to this prototype's "
                 "knowledge base. Upload a current SBI Mutual Fund PDF first."
             ),
@@ -193,10 +192,10 @@ def answer_question(question, api_key):
             "refused": False,
         }
 
-    results = _bm25_search(question, records, top_k=8)
+    results = _bm25_search(question, records, top_k=6)
     if not results or results[0][0] < 0.15:
         return {
-            "answer": (
+            "static_answer": (
                 "I couldn't find supporting information for this question in the uploaded "
                 "official documents. Please consult the latest SBI Mutual Fund factsheet or scheme document."
             ),
@@ -206,7 +205,6 @@ def answer_question(question, api_key):
             "refused": False,
         }
 
-    # Select a single source document so one citation supports the generated answer.
     chosen = results[0][1]
     source_url = chosen.get("source_url")
     source_filename = chosen.get("filename")
@@ -217,61 +215,51 @@ def answer_question(question, api_key):
     ]
     context = "\n\n".join(
         f"[Page {rec.get('page')}]\n{rec.get('text', '')}"
-        for rec in same_document[:5]
+        for rec in same_document[:3]
     )
 
-    try:
-        client = genai.Client(api_key=api_key)
-        prompt = f"""
-You are a facts-only mutual fund FAQ assistant. The chosen product context is Groww.
-The knowledge-base corpus is SBI Mutual Fund official public scheme documents.
+    prompt = f"""
+You are a facts-only mutual fund FAQ assistant. Product context: Groww.
+Knowledge base: official public documents of SBI Mutual Fund, SEBI and AMFI.
 
-Answer the user's question using ONLY the retrieved excerpts below.
+Answer the user's question using ONLY the retrieved official excerpts.
 Rules:
-- Maximum 3 sentences.
-- Do not provide investment or portfolio advice, or buy/sell/hold/switch recommendations.
-- Do not calculate or compare investment returns.
+- Answer in at most 3 sentences.
+- Do not give investment/portfolio advice or buy, sell, hold or switch recommendations.
+- Do not calculate or compare returns.
 - Never invent rates, amounts, dates, conditions or scheme facts.
-- If the excerpts do not contain the requested fact, clearly say it was not found in the uploaded document.
+- If the excerpts do not contain the requested fact, say it was not found in the uploaded document.
 - Distinguish Direct and Regular plans when the source does.
-- For date-sensitive facts, mention the document date.
-- Do not output a URL; the application displays one official source link separately.
+- Mention the source document date for date-sensitive facts.
+- Do not output URLs; the app displays one official source link separately.
 - Do not request or repeat personal information.
 
 Document: {source_filename}
 Document date: {chosen.get('document_date')}
-Retrieved official excerpts:
+Retrieved excerpts:
 {context}
 
-User question: {question}
+Question: {question}
 """
-        response = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=prompt,
-        )
-        answer = (response.text or "").strip()
-        if not answer:
-            answer = "I couldn't generate a supported answer from the retrieved official document."
-        sentences = re.split(r"(?<=[.!?])\s+", answer)
-        answer = " ".join(sentences[:3])
-        return {
-            "answer": answer,
-            "source_url": source_url,
-            "source_name": chosen.get("source_name", source_filename),
-            "document_date": chosen.get("document_date", "Date not supplied"),
-            "refused": False,
-        }
-    except Exception as exc:
-        return {
-            "answer": (
-                "The document was retrieved, but Gemini could not generate the answer. "
-                f"Check your API key and try again. Error: {type(exc).__name__}: {exc}"
-            ),
-            "source_url": source_url,
-            "source_name": chosen.get("source_name", source_filename),
-            "document_date": chosen.get("document_date", "Date not supplied"),
-            "refused": False,
-        }
+    return {
+        "prompt": prompt,
+        "source_url": source_url,
+        "source_name": chosen.get("source_name", source_filename),
+        "document_date": chosen.get("document_date", "Date not supplied"),
+        "refused": False,
+    }
 
-# io is imported after function declaration for readability in the module namespace.
-import io
+def stream_answer(prompt, api_key):
+    """Stream Gemini text chunks to the UI; LOW thinking is used for lower latency."""
+    client = genai.Client(api_key=api_key)
+    config = types.GenerateContentConfig(
+        thinking_config=types.ThinkingConfig(thinking_level="LOW"),
+        max_output_tokens=220,
+    )
+    for chunk in client.models.generate_content_stream(
+        model=MODEL_NAME,
+        contents=prompt,
+        config=config,
+    ):
+        if getattr(chunk, "text", None):
+            yield chunk.text
