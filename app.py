@@ -35,7 +35,7 @@ with st.sidebar:
                 st.error(error)
 
     st.metric("Indexed text chunks", get_collection_count())
-    st.caption("Streamlit Cloud local storage can reset after a restart. Re-upload documents if the index resets.")
+    st.caption("Duplicate chunks are removed automatically. Streamlit Cloud local storage can reset after a restart; re-upload PDFs if the index resets.")
 
 st.subheader("Welcome!")
 st.write("Ask factual questions about SBI Mutual Fund schemes, scheme costs, risk labels, benchmarks and statement guidance.")
@@ -69,7 +69,11 @@ if question:
                 try:
                     st.write_stream(stream_answer(prepared["prompt"], api_key))
                 except Exception as exc:
-                    st.error(f"Gemini could not complete the response: {type(exc).__name__}: {exc}")
+                    st.error(
+                        "The Gemini service is temporarily unavailable on both configured models. "
+                        "Your PDF is still indexed; please try the question again later. "
+                        f"Technical detail: {type(exc).__name__}: {exc}"
+                    )
             if prepared.get("source_url"):
                 st.markdown(f"**Source:** [{prepared.get('source_name', 'Official source')}]({prepared['source_url']})")
                 st.caption(f"Last updated from sources: {prepared.get('document_date', 'Date not supplied')}")

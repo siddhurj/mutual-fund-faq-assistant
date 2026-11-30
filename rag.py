@@ -1,3 +1,5 @@
+import hashlib
+import io
 import json
 import math
 import re
@@ -7,11 +9,16 @@ from pathlib import Path
 from google import genai
 from google.genai import types
 from pypdf import PdfReader
-import io
 
 DATA_DIR = Path("data")
 STORE_PATH = DATA_DIR / "knowledge_base.json"
-MODEL_NAME = "gemini-3.8-flash"
+
+# Flash-Lite is a lower-latency model for simple FAQ generation.
+# The regular Flash model is used as a backup in case Flash-Lite is unavailable.
+MODEL_FALLBACKS = [
+    ("gemini-3.5-flash-lite", "minimal"),
+    ("gemini-3.8-flash", "low"),
+]
 
 REFUSAL_TERMS = [
     "should i invest", "should i buy", "should i sell", "should i switch",
@@ -53,6 +60,26 @@ def _read_store():
     except (OSError, json.JSONDecodeError):
         return []
 
+def _record_key(record):
+    raw = "|".join([
+        str(record.get("filename", "")),
+        str(record.get("source_url", "")),
+        str(record.get("document_date", "")),
+        str(record.get("page", "")),
+        str(record.get("text", "")),
+    ])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+def _dedupe_records(records):
+    seen = set()
+    unique = []
+    for record in records:
+        key = _record_key(record)
+        if key not in seen:
+            seen.add(key)
+            unique.append(record)
+    return unique
+
 def _write_store(records):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     temp_path = STORE_PATH.with_suffix(".tmp")
@@ -61,7 +88,11 @@ def _write_store(records):
     temp_path.replace(STORE_PATH)
 
 def get_collection_count():
-    return len(_read_store())
+    records = _read_store()
+    unique = _dedupe_records(records)
+    if len(unique) != len(records):
+        _write_store(unique)
+    return len(unique)
 
 def _chunk_text(text, size=1000, overlap=160):
     text = re.sub(r"\s+", " ", text).strip()
@@ -92,7 +123,7 @@ def ingest_pdf(pdf_bytes, filename, source_url, document_date):
     if not extracted_pages:
         raise ValueError(
             "No selectable text was found in this PDF. It may be scanned/image-only. "
-            "Please use a text-searchable official SBI factsheet, SID or KIM PDF."
+            "Use a text-searchable official SBI factsheet, SID or KIM PDF."
         )
 
     new_records = []
@@ -108,7 +139,7 @@ def ingest_pdf(pdf_bytes, filename, source_url, document_date):
                 "source_name": filename,
             })
 
-    existing = _read_store()
+    existing = _dedupe_records(_read_store())
     existing = [
         item for item in existing
         if not (
@@ -116,7 +147,7 @@ def ingest_pdf(pdf_bytes, filename, source_url, document_date):
             and item.get("source_url") == source_url
         )
     ]
-    combined = existing + new_records
+    combined = _dedupe_records(existing + new_records)
     _write_store(combined)
     return len(new_records)
 
@@ -165,7 +196,6 @@ def _is_advice_request(question):
     return any(word in q for word in advice_words) and any(word in q for word in finance_words)
 
 def prepare_answer(question):
-    """Fast local preparation: refusal, BM25 retrieval, prompt and citation metadata."""
     if _is_advice_request(question):
         return {
             "static_answer": (
@@ -179,7 +209,7 @@ def prepare_answer(question):
             "refused": True,
         }
 
-    records = _read_store()
+    records = _dedupe_records(_read_store())
     if not records:
         return {
             "static_answer": (
@@ -224,8 +254,8 @@ Knowledge base: official public documents of SBI Mutual Fund, SEBI and AMFI.
 
 Answer the user's question using ONLY the retrieved official excerpts.
 Rules:
-- Answer in at most 3 sentences.
-- Do not give investment/portfolio advice or buy, sell, hold or switch recommendations.
+- At most 3 short sentences.
+- Do not provide investment/portfolio advice or buy, sell, hold or switch recommendations.
 - Do not calculate or compare returns.
 - Never invent rates, amounts, dates, conditions or scheme facts.
 - If the excerpts do not contain the requested fact, say it was not found in the uploaded document.
@@ -236,7 +266,7 @@ Rules:
 
 Document: {source_filename}
 Document date: {chosen.get('document_date')}
-Retrieved excerpts:
+Retrieved official excerpts:
 {context}
 
 Question: {question}
@@ -249,17 +279,47 @@ Question: {question}
         "refused": False,
     }
 
-def stream_answer(prompt, api_key):
-    """Stream Gemini text chunks to the UI; LOW thinking is used for lower latency."""
-    client = genai.Client(api_key=api_key)
+def _stream_one_model(client, model_name, thinking_level, prompt):
     config = types.GenerateContentConfig(
-        thinking_config=types.ThinkingConfig(thinking_level="LOW"),
-        max_output_tokens=220,
+        thinking_config=types.ThinkingConfig(thinking_level=thinking_level),
+        max_output_tokens=180,
+        temperature=0.2,
     )
     for chunk in client.models.generate_content_stream(
-        model=MODEL_NAME,
+        model=model_name,
         contents=prompt,
         config=config,
     ):
         if getattr(chunk, "text", None):
             yield chunk.text
+
+def stream_answer(prompt, api_key):
+    # Retry transient service overloads briefly; then fall back to a second supported model.
+    retry_options = types.HttpRetryOptions(
+        attempts=2,
+        initial_delay=1.0,
+        max_delay=4.0,
+        exp_base=2.0,
+        jitter=0.3,
+        http_status_codes=[408, 429, 500, 502, 503, 504],
+    )
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(retry_options=retry_options),
+    )
+
+    errors_seen = []
+    for index, (model_name, thinking_level) in enumerate(MODEL_FALLBACKS):
+        try:
+            if index == 1:
+                yield "\n\n*(The faster model is unavailable; trying the backup model.)*\n\n"
+            yield from _stream_one_model(client, model_name, thinking_level, prompt)
+            return
+        except Exception as exc:
+            errors_seen.append(f"{model_name}: {type(exc).__name__}: {exc}")
+            continue
+
+    raise RuntimeError(
+        "Both Gemini model options are temporarily unavailable. "
+        "Please try again later. Details: " + " | ".join(errors_seen)
+    )
