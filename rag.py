@@ -13,8 +13,6 @@ from pypdf import PdfReader
 DATA_DIR = Path("data")
 STORE_PATH = DATA_DIR / "knowledge_base.json"
 
-# Flash-Lite is a lower-latency model for simple FAQ generation.
-# The regular Flash model is used as a backup in case Flash-Lite is unavailable.
 MODEL_FALLBACKS = [
     ("gemini-3.5-flash-lite", "minimal"),
     ("gemini-3.8-flash", "low"),
@@ -35,9 +33,15 @@ QUERY_EXPANSIONS = {
     "load": ["exit load", "redemption load"],
     "lockin": ["lock in", "lock-in period", "three years", "3 years"],
     "riskometer": ["risk", "risk level", "risk classification"],
-    "benchmark": ["index", "benchmark index", "tracking index"],
+    "risk": ["riskometer", "scheme risk", "risk classification"],
+    "benchmark": ["benchmark index", "bse 500", "bse 500 tri", "tri", "total return index"],
+    "index": ["benchmark", "bse 500", "total return index"],
     "statement": ["consolidated account statement", "cas", "account statement"],
     "capital": ["capital gains statement", "tax statement"],
+    "flexicap": ["sbi flexicap fund", "flexi cap", "bse 500"],
+    "large": ["large cap", "sbi large cap fund"],
+    "small": ["small cap", "sbi small cap fund"],
+    "elss": ["sbi elss tax saver fund", "equity linked savings scheme", "lock-in"],
 }
 
 def _tokens(text):
@@ -50,6 +54,23 @@ def _expanded_query_tokens(query):
         extra.extend(_tokens(" ".join(QUERY_EXPANSIONS.get(term, []))))
     return list(dict.fromkeys(terms + extra))
 
+def _record_key(record):
+    # Ignore URL/date in the content key so repeat uploads of an identical PDF
+    # do not multiply its chunk count. Keep the latest duplicate's metadata.
+    raw = "|".join([
+        str(record.get("filename", "")),
+        str(record.get("page", "")),
+        str(record.get("chunk", "")),
+        str(record.get("text", "")),
+    ])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+def _dedupe_records(records):
+    unique_by_key = {}
+    for record in records:
+        unique_by_key[_record_key(record)] = record
+    return list(unique_by_key.values())
+
 def _read_store():
     if not STORE_PATH.exists():
         return []
@@ -59,26 +80,6 @@ def _read_store():
         return data if isinstance(data, list) else []
     except (OSError, json.JSONDecodeError):
         return []
-
-def _record_key(record):
-    raw = "|".join([
-        str(record.get("filename", "")),
-        str(record.get("source_url", "")),
-        str(record.get("document_date", "")),
-        str(record.get("page", "")),
-        str(record.get("text", "")),
-    ])
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-def _dedupe_records(records):
-    seen = set()
-    unique = []
-    for record in records:
-        key = _record_key(record)
-        if key not in seen:
-            seen.add(key)
-            unique.append(record)
-    return unique
 
 def _write_store(records):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -140,21 +141,19 @@ def ingest_pdf(pdf_bytes, filename, source_url, document_date):
             })
 
     existing = _dedupe_records(_read_store())
-    existing = [
-        item for item in existing
-        if not (
-            item.get("filename") == filename
-            and item.get("source_url") == source_url
-        )
-    ]
+    # A filename identifies the uploaded document in this small corpus.
+    # Replace it even if its source URL has changed, preventing stale duplicates.
+    existing = [item for item in existing if item.get("filename") != filename]
     combined = _dedupe_records(existing + new_records)
     _write_store(combined)
     return len(new_records)
 
-def _bm25_search(query, records, top_k=6):
+def _bm25_search(query, records, top_k=24):
     if not records:
         return []
+
     query_terms = _expanded_query_tokens(query)
+    q_lower = query.lower()
     tokenized_docs = [_tokens(item.get("text", "")) for item in records]
     doc_lengths = [len(doc) for doc in tokenized_docs]
     avgdl = (sum(doc_lengths) / len(doc_lengths)) if doc_lengths else 0
@@ -182,8 +181,31 @@ def _bm25_search(query, records, top_k=6):
             idf = math.log(1 + (total_docs - df + 0.5) / (df + 0.5))
             denom = tf + k1 * (1 - b + b * dl / avgdl)
             score += idf * (tf * (k1 + 1)) / denom
+
+        doc_text = records[idx].get("text", "").lower()
+        # Boost chunks that mention the requested scheme and requested field together.
+        scheme_aliases = [
+            "sbi flexicap fund", "flexicap fund", "flexi cap fund",
+            "sbi large cap fund", "large cap fund",
+            "sbi small cap fund", "small cap fund",
+            "sbi elss tax saver fund", "elss tax saver fund",
+        ]
+        requested_scheme = next((alias for alias in scheme_aliases if alias in q_lower), None)
+        requested_field = next((field for field in [
+            "benchmark", "expense ratio", "exit load", "minimum sip",
+            "riskometer", "lock-in", "lock in", "minimum investment",
+        ] if field in q_lower), None)
+
+        if requested_scheme and requested_scheme in doc_text:
+            score *= 2.8
+        if requested_field and requested_field in doc_text:
+            score *= 2.0
+        if requested_scheme and requested_field and requested_scheme in doc_text and requested_field in doc_text:
+            score *= 2.0
+
         if score > 0:
             scored.append((score, records[idx]))
+
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return scored[:top_k]
 
@@ -222,7 +244,7 @@ def prepare_answer(question):
             "refused": False,
         }
 
-    results = _bm25_search(question, records, top_k=6)
+    results = _bm25_search(question, records, top_k=24)
     if not results or results[0][0] < 0.15:
         return {
             "static_answer": (
@@ -238,14 +260,24 @@ def prepare_answer(question):
     chosen = results[0][1]
     source_url = chosen.get("source_url")
     source_filename = chosen.get("filename")
-    same_document = [
-        rec for score, rec in results
-        if rec.get("filename") == source_filename
-        and rec.get("source_url") == source_url
-    ]
+
+    # De-duplicate retrieved chunks and include a wider evidence window from the same PDF.
+    seen_text = set()
+    same_document = []
+    for score, rec in results:
+        if rec.get("filename") != source_filename or rec.get("source_url") != source_url:
+            continue
+        snippet = rec.get("text", "")
+        key = hashlib.sha256(snippet.encode("utf-8")).hexdigest()
+        if key not in seen_text:
+            seen_text.add(key)
+            same_document.append(rec)
+
+    # Order evidence by PDF page/chunk after ranking selected relevant passages.
+    same_document = same_document[:8]
     context = "\n\n".join(
-        f"[Page {rec.get('page')}]\n{rec.get('text', '')}"
-        for rec in same_document[:3]
+        f"[PDF page {rec.get('page')}, chunk {rec.get('chunk')}]\n{rec.get('text', '')}"
+        for rec in same_document
     )
 
     prompt = f"""
@@ -255,6 +287,7 @@ Knowledge base: official public documents of SBI Mutual Fund, SEBI and AMFI.
 Answer the user's question using ONLY the retrieved official excerpts.
 Rules:
 - At most 3 short sentences.
+- If the requested fact appears anywhere in the excerpts, answer it directly; do not say it was not found.
 - Do not provide investment/portfolio advice or buy, sell, hold or switch recommendations.
 - Do not calculate or compare returns.
 - Never invent rates, amounts, dates, conditions or scheme facts.
@@ -294,7 +327,6 @@ def _stream_one_model(client, model_name, thinking_level, prompt):
             yield chunk.text
 
 def stream_answer(prompt, api_key):
-    # Retry transient service overloads briefly; then fall back to a second supported model.
     retry_options = types.HttpRetryOptions(
         attempts=2,
         initial_delay=1.0,
@@ -312,12 +344,11 @@ def stream_answer(prompt, api_key):
     for index, (model_name, thinking_level) in enumerate(MODEL_FALLBACKS):
         try:
             if index == 1:
-                yield "\n\n*(The faster model is unavailable; trying the backup model.)*\n\n"
+                yield "\n\n*(The first model is unavailable; trying the backup model.)*\n\n"
             yield from _stream_one_model(client, model_name, thinking_level, prompt)
             return
         except Exception as exc:
             errors_seen.append(f"{model_name}: {type(exc).__name__}: {exc}")
-            continue
 
     raise RuntimeError(
         "Both Gemini model options are temporarily unavailable. "

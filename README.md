@@ -32,7 +32,7 @@ Verify the current official scheme names and document versions before relying on
 1. Operator uploads an official PDF and supplies its exact public URL and document date.
 2. `pypdf` extracts selectable text.
 3. Text is split into overlapping chunks.
-4. BM25 ranks chunks by lexical relevance to the question.
+4. BM25 ranks chunks by lexical relevance to the question, expands common finance terms, and boosts passages that mention both the requested scheme and requested FAQ field.
 5. The app selects passages from the highest-ranked source document.
 6. Gemini 3.5 Flash-Lite is tried first with minimal thinking; Gemini 3.8 Flash is a backup. The SDK retries transient API errors with bounded backoff.
 7. The app displays one source URL and the document date.
@@ -103,6 +103,7 @@ See `sample_qa.md`. The file contains test questions and expected behaviour, not
 - Scanned/image-only PDFs are not supported because OCR is not included.
 - The app currently cites one top-ranked source document for each generated answer.
 - Streamlit Community Cloud local storage may reset; re-upload documents after a reset.
+- Exact duplicate PDF chunks are deduplicated; re-uploading a same-named PDF replaces its prior indexed content.
 - The app deduplicates exact repeated document chunks using the filename, source URL, date, page and text as a key.
 - The app does not access Groww or SBI investor accounts.
 - It does not calculate or compare returns.
