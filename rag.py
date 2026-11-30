@@ -376,7 +376,7 @@ def _small_cap_exit_load_answer(question, records):
             ),
             "source_url": metadata.get("source_url"),
             "source_name": "SBI All Schemes Factsheet – October 2026",
-            "document_date": "30 October 2026",
+            "document_date": metadata.get("document_date", "Date not supplied"),
             "refused": False,
         }
 
@@ -435,6 +435,10 @@ def prepare_answer(question):
 
     # Exact source-checked handling for two frequently asked scheme facts that
     # the small lexical corpus was failing to retrieve.
+    flexicap_benchmark = _flexicap_benchmark_answer(question, records)
+    if flexicap_benchmark:
+        return flexicap_benchmark
+
     large_cap_ter = _large_cap_ter_answer(question, records)
     if large_cap_ter:
         return large_cap_ter
